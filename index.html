@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>ERD Playground – Mermaid.js</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Interactive Mermaid.js ERD editor with live preview, zoom and pan."
+    />
+    <link rel="stylesheet" href="style.css" />
+    <!-- Mermaid.js (latest) -->
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <h1 class="header-title">ERD Playground with Mermaid.js</h1>
+        <p class="header-subtitle">
+          Edit Mermaid <code>erDiagram</code> on the left and render a zoomable, pannable
+          ER diagram on the right.
+        </p>
+      </header>
+
+      <main class="main" aria-label="ERD editor and preview">
+        <!-- Left: Editor -->
+        <section class="panel panel-left" aria-label="Mermaid ERD editor">
+          <div class="panel-header">
+            <h2 class="panel-title">Mermaid ERD Source</h2>
+            <button id="renderButton" class="button" type="button">
+              <span class="button-icon">⟳</span>
+              Render Diagram
+            </button>
+          </div>
+          <div class="editor">
+            <textarea
+              id="editor"
+              class="editor-textarea"
+              spellcheck="false"
+              aria-label="Mermaid ERD source editor"
+            ></textarea>
+            <div class="status-bar" aria-live="polite">
+              <span id="statusMessage">Ready. Click "Render Diagram" to update.</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: Preview -->
+        <section class="panel panel-right" aria-label="Diagram preview">
+          <div class="panel-header">
+            <h2 class="panel-title">Diagram Preview</h2>
+            <div class="toolbar">
+              <span class="hint">Scroll to zoom, drag to pan</span>
+              <button
+                id="exportPngButton"
+                class="icon-button"
+                type="button"
+                title="Export diagram as PNG"
+                aria-label="Export diagram as PNG"
+              >
+                PNG
+              </button>
+              <button
+                id="exportPdfButton"
+                class="icon-button"
+                type="button"
+                title="Export diagram as PDF"
+                aria-label="Export diagram as PDF"
+              >
+                PDF
+              </button>
+              <button
+                id="fullscreenButton"
+                class="icon-button"
+                type="button"
+                title="Toggle full screen preview"
+                aria-label="Toggle full screen preview"
+              >
+                ⤢
+              </button>
+            </div>
+          </div>
+          <div class="preview-container">
+            <div id="previewInner" class="preview-inner">
+              <div
+                id="diagram"
+                class="mermaid"
+                aria-label="Rendered ER diagram"
+              ></div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      // -------- Mermaid initialization --------
+      // Configure Mermaid once the script is loaded.
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: "base",
+        securityLevel: "strict",
+        er: {
+          diagramPadding: 20,
+          minEntityWidth: 120,
+          minEntityHeight: 40,
+        },
+        themeVariables: {
+          primaryColor: "#f9fafb", // entity background
+          primaryBorderColor: "#9ca3af", // entity border
+          lineColor: "#4b5563", // relationship lines
+          primaryTextColor: "#111827", // entity text
+          fontSize: "13px",
+          fontFamily:
+            'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        },
+      });
+
+      // -------- Default ERD Content --------
+      const defaultErd = String.raw`erDiagram
+    CUSTOMER {
+      int customer_id PK
+      string first_name
+      string last_name
+      string email
+    }
+
+    "ORDER" {
+      int order_id PK
+      int customer_id FK
+      date order_date
+      string status
+    }
+
+    ORDER_ITEM {
+      int order_item_id PK
+      int order_id FK
+      int product_id FK
+      int quantity
+      decimal unit_price
+    }
+
+    PRODUCT {
+      int product_id PK
+      string sku
+      string name
+      decimal unit_price
+    }
+
+    CUSTOMER ||--o{ "ORDER" : places
+    "ORDER" ||--o{ ORDER_ITEM : contains
+    PRODUCT ||--o{ ORDER_ITEM : appears_in
+  `;
+
+      const editorEl = document.getElementById("editor");
+      const renderButton = document.getElementById("renderButton");
+      const diagramEl = document.getElementById("diagram");
+      const statusEl = document.getElementById("statusMessage");
+      const previewInner = document.getElementById("previewInner");
+      const fullscreenButton = document.getElementById("fullscreenButton");
+      const previewContainer = document.querySelector(".preview-container");
+      const exportPngButton = document.getElementById("exportPngButton");
+      const exportPdfButton = document.getElementById("exportPdfButton");
+
+      // Initialize textarea with default ERD on first load.
+      editorEl.value = defaultErd.trim();
+
+      /**
+       * Render the ER diagram from the editor content.
+       * Uses mermaid.render and injects SVG into the existing container,
+       * preserving the element so zoom handlers remain attached.
+       */
+      async function renderDiagram() {
+        const code = editorEl.value.trim();
+        if (!code) {
+          statusEl.textContent = "Editor is empty – add Mermaid ERD to render.";
+          statusEl.classList.remove("status-error");
+          return;
+        }
+
+        statusEl.textContent = "Rendering diagram...";
+        statusEl.classList.remove("status-error");
+
+        try {
+          // Generate a unique ID for this render.
+          const id = "erd-diagram-" + Date.now();
+
+          // Mermaid v10+: use the async render API.
+          const { svg } = await mermaid.render(id, code);
+
+          // Replace only the inner SVG markup – keep the container div.
+          diagramEl.innerHTML = svg;
+
+          // Re-apply zoom/pan to the new SVG.
+          attachZoom();
+
+          statusEl.textContent = "Rendered successfully.";
+        } catch (err) {
+          console.error("Mermaid render error", err);
+          statusEl.textContent =
+            "Render failed – check ERD syntax in the editor.";
+          statusEl.classList.add("status-error");
+        }
+      }
+
+      renderButton.addEventListener("click", renderDiagram);
+
+      // -------- Zoom & Pan --------
+      // We combine Mermaid's zoom helper (if present) with a lightweight
+      // manual pan implementation to ensure good UX across versions.
+
+      let panState = {
+        isPanning: false,
+        startX: 0,
+        startY: 0,
+        viewBox: null,
+      };
+
+      let zoomAnimationFrame = null;
+
+      function attachZoom() {
+        const svg = diagramEl.querySelector("svg");
+        if (!svg) return;
+
+        // Use Mermaid's built-in zoom utility when available.
+        if (typeof mermaid.zoom === "function") {
+          try {
+            mermaid.zoom({
+              element: svg,
+            });
+          } catch (e) {
+            console.warn("mermaid.zoom failed; falling back to manual zoom only", e);
+          }
+        }
+
+        // Ensure the SVG has a viewBox we can manipulate.
+        ensureViewBox(svg);
+
+  // Fit entire diagram content into the available view on each render.
+  fitSvgToContent(svg);
+
+        // Mouse wheel zoom (fallback / augmentation).
+        svg.addEventListener("wheel", onWheelZoom, { passive: false });
+
+        // Mouse-driven pan.
+        svg.addEventListener("mousedown", onPanStart);
+        window.addEventListener("mousemove", onPanMove);
+        window.addEventListener("mouseup", onPanEnd);
+      }
+
+      function ensureViewBox(svg) {
+        const vb = svg.getAttribute("viewBox");
+        if (vb) return;
+        const width = 1500;
+        const height = 1000;
+        svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      }
+
+      function parseViewBox(svg) {
+        const vb = svg.getAttribute("viewBox");
+        if (!vb) return { x: 0, y: 0, width: 1500, height: 1000 };
+        const [x, y, width, height] = vb.split(/\s+/).map(Number);
+        return { x, y, width, height };
+      }
+
+      function setViewBox(svg, vb) {
+        svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.width} ${vb.height}`);
+      }
+
+      function fitSvgToContent(svg) {
+        try {
+          const bbox = svg.getBBox();
+          if (!bbox || !isFinite(bbox.width) || !isFinite(bbox.height)) return;
+          const padding = 20;
+          const targetVb = {
+            x: bbox.x - padding,
+            y: bbox.y - padding,
+            width: bbox.width + padding * 2,
+            height: bbox.height + padding * 2,
+          };
+          setViewBox(svg, targetVb);
+        } catch (e) {
+          console.warn("Unable to fit SVG to content", e);
+        }
+      }
+
+      function animateViewBox(svg, targetVb, duration = 180) {
+        if (zoomAnimationFrame != null) {
+          cancelAnimationFrame(zoomAnimationFrame);
+          zoomAnimationFrame = null;
+        }
+
+        const startVb = parseViewBox(svg);
+        const startTime = performance.now();
+
+        function step(now) {
+          const elapsed = now - startTime;
+          const t = Math.min(1, elapsed / duration);
+          // easeOutQuad for a subtle, smooth feel
+          const eased = t * (2 - t);
+
+          const current = {
+            x: startVb.x + (targetVb.x - startVb.x) * eased,
+            y: startVb.y + (targetVb.y - startVb.y) * eased,
+            width: startVb.width + (targetVb.width - startVb.width) * eased,
+            height: startVb.height + (targetVb.height - startVb.height) * eased,
+          };
+
+          setViewBox(svg, current);
+
+          if (t < 1) {
+            zoomAnimationFrame = requestAnimationFrame(step);
+          } else {
+            zoomAnimationFrame = null;
+          }
+        }
+
+        zoomAnimationFrame = requestAnimationFrame(step);
+      }
+
+      function onWheelZoom(event) {
+        event.preventDefault();
+        const svg = event.currentTarget;
+        const vb = parseViewBox(svg);
+
+        const zoomIntensity = 0.1;
+        const wheel = event.deltaY < 0 ? 1 : -1;
+        const factor = 1 - wheel * zoomIntensity;
+
+        const rect = svg.getBoundingClientRect();
+        const mouseX = event.clientX - rect.left;
+        const mouseY = event.clientY - rect.top;
+
+        const zoomX = vb.x + (mouseX / rect.width) * vb.width;
+        const zoomY = vb.y + (mouseY / rect.height) * vb.height;
+
+        const newWidth = vb.width * factor;
+        const newHeight = vb.height * factor;
+
+        const newX = zoomX - (mouseX / rect.width) * newWidth;
+        const newY = zoomY - (mouseY / rect.height) * newHeight;
+
+        animateViewBox(svg, {
+          x: newX,
+          y: newY,
+          width: newWidth,
+          height: newHeight,
+        });
+      }
+
+      function onPanStart(event) {
+        if (zoomAnimationFrame != null) {
+          cancelAnimationFrame(zoomAnimationFrame);
+          zoomAnimationFrame = null;
+        }
+        const svg = event.currentTarget;
+        panState.isPanning = true;
+        previewInner.classList.add("is-panning");
+        panState.startX = event.clientX;
+        panState.startY = event.clientY;
+        panState.viewBox = parseViewBox(svg);
+        svg.style.cursor = "grabbing";
+      }
+
+      function onPanMove(event) {
+        if (!panState.isPanning) return;
+        const svg = diagramEl.querySelector("svg");
+        if (!svg) return;
+        const dx = event.clientX - panState.startX;
+        const dy = event.clientY - panState.startY;
+
+        const rect = svg.getBoundingClientRect();
+        const scaleX = panState.viewBox.width / rect.width;
+        const scaleY = panState.viewBox.height / rect.height;
+
+        setViewBox(svg, {
+          x: panState.viewBox.x - dx * scaleX,
+          y: panState.viewBox.y - dy * scaleY,
+          width: panState.viewBox.width,
+          height: panState.viewBox.height,
+        });
+      }
+
+      function onPanEnd() {
+        if (!panState.isPanning) return;
+        panState.isPanning = false;
+        previewInner.classList.remove("is-panning");
+        const svg = diagramEl.querySelector("svg");
+        if (svg) svg.style.cursor = "grab";
+      }
+
+      // -------- Export helpers (PNG / PDF) --------
+      function getCurrentSvg() {
+        return diagramEl.querySelector("svg");
+      }
+
+      function generatePngDataUrlFromSvg() {
+        return new Promise((resolve, reject) => {
+          const svg = getCurrentSvg();
+          if (!svg) {
+            reject(new Error("No diagram to export"));
+            return;
+          }
+
+          const vb = parseViewBox(svg);
+          const exportWidth = vb.width || 800;
+          const exportHeight = vb.height || 600;
+
+          const clonedSvg = svg.cloneNode(true);
+          clonedSvg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+          clonedSvg.setAttribute("width", String(exportWidth));
+          clonedSvg.setAttribute("height", String(exportHeight));
+
+          const serializer = new XMLSerializer();
+          const svgString = serializer.serializeToString(clonedSvg);
+          const blob = new Blob([svgString], {
+            type: "image/svg+xml;charset=utf-8",
+          });
+          const url = URL.createObjectURL(blob);
+
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const scale = 2; // export with higher resolution
+              const canvas = document.createElement("canvas");
+              canvas.width = exportWidth * scale;
+              canvas.height = exportHeight * scale;
+              const ctx = canvas.getContext("2d");
+              if (!ctx) {
+                throw new Error("Canvas context not available");
+              }
+              ctx.fillStyle = "#ffffff";
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              URL.revokeObjectURL(url);
+              resolve(canvas.toDataURL("image/png"));
+            } catch (e) {
+              URL.revokeObjectURL(url);
+              reject(e);
+            }
+          };
+          img.onerror = (e) => {
+            URL.revokeObjectURL(url);
+            reject(e);
+          };
+          img.src = url;
+        });
+      }
+
+      async function exportAsPng() {
+        try {
+          const dataUrl = await generatePngDataUrlFromSvg();
+          const link = document.createElement("a");
+          link.href = dataUrl;
+          link.download = "erd-diagram.png";
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+        } catch (e) {
+          console.error("PNG export failed", e);
+          alert("Unable to export PNG. Make sure a diagram is rendered.");
+        }
+      }
+
+      async function exportAsPdf() {
+        try {
+          const dataUrl = await generatePngDataUrlFromSvg();
+          const win = window.open("", "_blank");
+          if (!win) {
+            alert("Popup blocked – allow popups to export PDF.");
+            return;
+          }
+
+          const html = `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>ERD Diagram</title>
+    <style>
+      html, body { margin: 0; padding: 0; height: 100%; }
+      body { display: flex; align-items: center; justify-content: center; background: #ffffff; }
+      img { max-width: 100%; max-height: 100vh; }
+    </style>
+  </head>
+  <body>
+    <img src="${dataUrl}" alt="ERD diagram" onload="window.print()" />
+  </body>
+</html>`;
+
+          win.document.open();
+          win.document.write(html);
+          win.document.close();
+        } catch (e) {
+          console.error("PDF export failed", e);
+          alert("Unable to export PDF. Make sure a diagram is rendered.");
+        }
+      }
+
+      // -------- Full Screen Toggle --------
+      function isFullscreen() {
+        return document.fullscreenElement === previewContainer;
+      }
+
+      async function enterFullscreen() {
+        if (!previewContainer.requestFullscreen) return;
+        try {
+          await previewContainer.requestFullscreen();
+        } catch (e) {
+          console.warn("Failed to enter fullscreen", e);
+        }
+      }
+
+      async function exitFullscreen() {
+        if (!document.fullscreenElement) return;
+        try {
+          await document.exitFullscreen();
+        } catch (e) {
+          console.warn("Failed to exit fullscreen", e);
+        }
+      }
+
+      function updateFullscreenButton() {
+        if (!fullscreenButton) return;
+        if (isFullscreen()) {
+          fullscreenButton.textContent = "⤡";
+          fullscreenButton.title = "Exit full screen preview";
+          fullscreenButton.setAttribute("aria-label", "Exit full screen preview");
+        } else {
+          fullscreenButton.textContent = "⤢";
+          fullscreenButton.title = "Enter full screen preview";
+          fullscreenButton.setAttribute("aria-label", "Enter full screen preview");
+        }
+      }
+
+      fullscreenButton.addEventListener("click", () => {
+        if (isFullscreen()) {
+          exitFullscreen();
+        } else {
+          enterFullscreen();
+        }
+      });
+
+      if (exportPngButton) {
+        exportPngButton.addEventListener("click", exportAsPng);
+      }
+
+      if (exportPdfButton) {
+        exportPdfButton.addEventListener("click", exportAsPdf);
+      }
+
+      document.addEventListener("fullscreenchange", updateFullscreenButton);
+
+      // Initial render on load for the default content.
+      window.addEventListener("DOMContentLoaded", () => {
+        renderDiagram();
+        updateFullscreenButton();
+      });
+    </script>
+  </body>
+</html>
